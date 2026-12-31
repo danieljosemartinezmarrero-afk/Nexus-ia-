@@ -1,0 +1,6 @@
+{
+  "name": "Nexus",
+  "description": "Espacio de trabajo con 10 inteligencias artificiales especializadas, conectadas y listas para chatear desde el primer instante sin configuraciones ni claves manuales.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

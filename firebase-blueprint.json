@@ -1,0 +1,197 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "Perfil de usuario y cuenta de sincronización",
+      "description": "Datos privados del propietario autenticado con Google o correo electrónico, usados únicamente por su propia cuenta para sincronizar Nexus con sus aplicaciones.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Identificador único de Firebase Auth del propietario."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Nombre visible del usuario."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Correo electrónico privado del usuario (solo visible para el propietario)."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "URL opcional del avatar del usuario."
+        },
+        "syncCode": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Código compacto para enlazar otras aplicaciones creadas por el mismo usuario."
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google.com", "password", "otro"],
+          "description": "Proveedor principal de inicio de sesión."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Fecha de creación establecida con serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Última actualización establecida con serverTimestamp()."
+        }
+      },
+      "required": ["uid", "displayName", "syncCode", "authProvider", "createdAt", "updatedAt"]
+    },
+    "SyncState": {
+      "title": "Estado sincronizado de Nexus",
+      "description": "Instantánea compacta por sección (preferencias, Beyblade X, IAs personalizadas, índice de chats) sincronizada entre dispositivos y aplicaciones del mismo propietario.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "section": {
+          "type": "string",
+          "enum": ["preferences", "beyblade", "custom_agents", "conversations_index"]
+        },
+        "schemaVersion": {
+          "type": "integer"
+        },
+        "sourceApp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "updatedByDevice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "payload": {
+          "type": "object",
+          "description": "Mapa nativo compacto de datos sincronizados (sin archivos binarios ni base64)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "section", "schemaVersion", "sourceApp", "updatedByDevice", "payload", "createdAt", "updatedAt"]
+    },
+    "LinkedApp": {
+      "title": "Aplicación vinculada",
+      "description": "Registro de una aplicación externa o creada por el usuario (en desarrollo o publicada) conectada con sincronización a un clic.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "url": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 320,
+          "pattern": "^https?://.+$"
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["desarrollo", "publicada", "externa"]
+        },
+        "autoSync": {
+          "type": "boolean"
+        },
+        "syncCount": {
+          "type": "integer"
+        },
+        "lastSyncedAtMs": {
+          "type": "integer"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "url", "stage", "autoSync", "syncCount", "createdAt", "updatedAt"]
+    },
+    "SyncLog": {
+      "title": "Registro de sincronización",
+      "description": "Historial compacto de eventos de sincronización iniciados por el usuario.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["subida", "bajada", "vinculo", "archivo"]
+        },
+        "appName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 220
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "direction", "appName", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado y código de enlace del usuario propietario."
+    },
+    "/users/{userId}/syncState/{stateId}": {
+      "schema": { "$ref": "#/entities/SyncState" },
+      "description": "Secciones sincronizadas de Nexus (preferencias, Beyblade X, IAs personalizadas, índice de chats)."
+    },
+    "/users/{userId}/linkedApps/{appId}": {
+      "schema": { "$ref": "#/entities/LinkedApp" },
+      "description": "Aplicaciones vinculadas del usuario (en desarrollo, publicadas o externas)."
+    },
+    "/users/{userId}/syncLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SyncLog" },
+      "description": "Historial compacto de sincronizaciones recientes."
+    }
+  }
+}

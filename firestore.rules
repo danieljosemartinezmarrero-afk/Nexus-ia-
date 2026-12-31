@@ -1,0 +1,281 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Shared hardened primitives
+    // -----------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // -----------------------------------------------------------------------
+    // Validation Blueprints (called on BOTH create and update)
+    // -----------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'syncCode', 'authProvider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'syncCode', 'authProvider', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && isOptionalString(data, 'email', 160)
+        && isOptionalString(data, 'photoURL', 400)
+        && data.syncCode is string
+        && data.syncCode.size() >= 8
+        && data.syncCode.size() <= 32
+        && data.syncCode.matches('^[A-Z0-9\\-]+$')
+        && data.authProvider is string
+        && data.authProvider in ['google.com', 'password', 'otro']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncState(data, userId) {
+      return data.keys().hasAll(['ownerId', 'section', 'schemaVersion', 'sourceApp', 'updatedByDevice', 'payload', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'section', 'schemaVersion', 'sourceApp', 'updatedByDevice', 'payload', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.section is string
+        && data.section in ['preferences', 'beyblade', 'custom_agents', 'conversations_index']
+        && data.schemaVersion is int
+        && data.schemaVersion >= 1
+        && data.schemaVersion <= 10
+        && data.sourceApp is string
+        && data.sourceApp.size() >= 1
+        && data.sourceApp.size() <= 80
+        && data.updatedByDevice is string
+        && data.updatedByDevice.size() >= 1
+        && data.updatedByDevice.size() <= 80
+        && data.payload is map
+        && data.payload.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLinkedApp(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'url', 'stage', 'autoSync', 'syncCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'url', 'stage', 'autoSync', 'syncCount', 'lastSyncedAtMs', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.url is string
+        && data.url.size() >= 8
+        && data.url.size() <= 320
+        && data.url.matches('^https?://.+$')
+        && data.stage is string
+        && data.stage in ['desarrollo', 'publicada', 'externa']
+        && data.autoSync is bool
+        && data.syncCount is int
+        && data.syncCount >= 0
+        && data.syncCount <= 1000000
+        && isOptionalInt(data, 'lastSyncedAtMs', 0, 9999999999999)
+        && isOptionalString(data, 'notes', 180)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncLog(data, userId) {
+      return data.keys().hasAll(['ownerId', 'direction', 'appName', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'direction', 'appName', 'summary', 'createdAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.direction is string
+        && data.direction in ['subida', 'bajada', 'vinculo', 'archivo']
+        && data.appName is string
+        && data.appName.size() >= 1
+        && data.appName.size() <= 60
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 220
+        && data.createdAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // /users/{userId} — Private Owner Profile (PII Isolated, no list)
+    // -----------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'syncCode', 'authProvider', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // ---------------------------------------------------------------------
+      // /users/{userId}/syncState/{stateId}
+      // ---------------------------------------------------------------------
+      match /syncState/{stateId} {
+        allow get: if isValidId(userId)
+          && isValidId(stateId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(stateId)
+          && isOwner(userId)
+          && isValidSyncState(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(stateId)
+          && isOwner(userId)
+          && isValidSyncState(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().section == existing().section
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['schemaVersion', 'sourceApp', 'updatedByDevice', 'payload', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(stateId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // ---------------------------------------------------------------------
+      // /users/{userId}/linkedApps/{appId}
+      // ---------------------------------------------------------------------
+      match /linkedApps/{appId} {
+        allow get: if isValidId(userId)
+          && isValidId(appId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(appId)
+          && isOwner(userId)
+          && isValidLinkedApp(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(appId)
+          && isOwner(userId)
+          && isValidLinkedApp(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'url', 'stage', 'autoSync', 'notes', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['syncCount', 'lastSyncedAtMs', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(appId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      // ---------------------------------------------------------------------
+      // /users/{userId}/syncLogs/{logId}
+      // ---------------------------------------------------------------------
+      match /syncLogs/{logId} {
+        allow get: if isValidId(userId)
+          && isValidId(logId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(logId)
+          && isOwner(userId)
+          && isValidSyncLog(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(logId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
